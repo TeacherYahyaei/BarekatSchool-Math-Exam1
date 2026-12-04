@@ -482,7 +482,7 @@
     }
 
     // =========================================================
-    // STORAGE ENGINE (LocalStorage + Optional Cloud Sync)
+    // STORAGE ENGINE (LocalStorage + Firebase Cloud Sync)
     // =========================================================
     let allSubmissions = [];
 
@@ -516,12 +516,14 @@
       persistLocalSubmissions(current);
       renderTeacherTable(current);
 
-      // Optional non-blocking cloud save if available
+      const badge = document.getElementById('save-status-badge');
       if (typeof window.pushToCloudStorage === 'function') {
         try {
           await window.pushToCloudStorage(record);
+          if (badge) badge.textContent = '☁️ کارنامه در فضای ابری (Firebase) و پنل ذخیره شد';
         } catch (err) {
-          console.warn('Cloud sync skipped:', err);
+          console.warn('Cloud sync failed:', err);
+          if (badge) badge.textContent = '✅ کارنامه در پنل ذخیره شد (خطا در همگام‌سازی ابری)';
         }
       }
     }
@@ -619,7 +621,6 @@
       }
 
       if (hasFifthSlash) {
-        // 5th tally line drawn diagonally across the 4 vertical lines
         lines += `<line x1="10" y1="38" x2="74" y2="18" stroke="#e11d48" stroke-width="4.5" stroke-linecap="round" />`;
       }
 
@@ -635,8 +636,6 @@
     // =========================================================
     // EXAM QUESTIONS DATA & STATE
     // =========================================================
-
-    // Section 1: Count Shapes, Tally & Number
     const sec1Data = [
       { id: 'lamp', label: 'چراغ‌نفتی', emoji: '🪔', count: 4, userTally: 0, userNum: null },
       { id: 'whistle', label: 'سوت', emoji: '📣', count: 2, userTally: 0, userNum: null },
@@ -645,7 +644,6 @@
       { id: 'key', label: 'کلید', emoji: '🗝️', count: 5, userTally: 0, userNum: null }
     ];
 
-    // Section 2: 4x4 Magic Square
     const magicSolution = [
       [2, 5, 3, 4],
       [3, 4, 5, 2],
@@ -661,7 +659,6 @@
     let magicUser = JSON.parse(JSON.stringify(magicInitial));
     let selectedMagicCell = { r: 0, c: 2 };
 
-    // Section 3: Tally & Colored Shapes in Circles (4, 2, 1, 3, 5)
     const colorPalette = [
       { name: 'قرمز', bg: 'bg-rose-500', ring: 'ring-rose-300', hex: '#f43f5e' },
       { name: 'آبی', bg: 'bg-sky-500', ring: 'ring-sky-300', hex: '#0ea5e9' },
@@ -694,7 +691,6 @@
       return `<svg class="w-7 h-7 animate-pop" viewBox="0 0 24 24" fill="${colorHex}" stroke="#1e293b" stroke-width="1.5"><circle cx="12" cy="12" r="9"/></svg>`;
     }
 
-    // Section 4: Addition across diagonal line
     const sec4Data = [
       { id: 'locks', name: 'قفل‌ها', emoji: '🔒', topCount: 2, bottomCount: 3, total: 5, userTally: 0, userNum: null },
       { id: 'forks', name: 'چنگال‌ها', emoji: '🍴', topCount: 1, bottomCount: 2, total: 3, userTally: 0, userNum: null },
@@ -702,7 +698,6 @@
       { id: 'bees', name: 'زنبورها', emoji: '🐝', topCount: 3, bottomCount: 1, total: 4, userTally: 0, userNum: null }
     ];
 
-    // Section 5: Caterpillar 0 to 5
     let caterpillarValues = [null, null, null, null, null, null];
     let activeCaterpillarIndex = 0;
 
@@ -1142,7 +1137,6 @@
       isSubmitted = true;
       renderAll();
 
-      // Calculate score out of 19
       let sec1Score = 0;
       sec1Data.forEach(item => {
         if (item.userTally === item.count && item.userNum === item.count) sec1Score++;
@@ -1176,7 +1170,6 @@
       const totalPossible = 19;
       const totalEarned = sec1Score + sec2Score + sec3Score + sec4Score + sec5Score;
 
-      // Descriptive First-Grade Evaluation
       let qualitativeLabel = 'نیاز به تلاش بیشتر';
       let stars = '⭐⭐';
       let feedbackMsg = '';
@@ -1315,6 +1308,9 @@
         document.getElementById('teacher-login-view').classList.add('hidden');
         document.getElementById('teacher-dashboard-view').classList.remove('hidden');
         renderTeacherTable(loadLocalSubmissions());
+        if (typeof window.syncCloudSubmissions === 'function') {
+          window.syncCloudSubmissions();
+        }
       }
     }
 
@@ -1332,6 +1328,9 @@
         document.getElementById('teacher-dashboard-view').classList.remove('hidden');
         showToast('خوش آمدید خانم یحیائی عزیز!', 'success');
         renderTeacherTable(loadLocalSubmissions());
+        if (typeof window.syncCloudSubmissions === 'function') {
+          window.syncCloudSubmissions();
+        }
       } else {
         showToast('رمز عبور اشتباه است! رمز پیش‌فرض 1383 می‌باشد.', 'error');
       }
@@ -1468,11 +1467,14 @@
       }
     }
 
-    function deleteStudentSubmission(subId) {
+    async function deleteStudentSubmission(subId) {
       const updated = loadLocalSubmissions().filter(s => s.id !== subId);
       persistLocalSubmissions(updated);
       renderTeacherTable(updated);
       document.getElementById('teacher-student-detail').classList.add('hidden');
+      if (typeof window.deleteCloudSubmission === 'function') {
+        await window.deleteCloudSubmission(subId);
+      }
       showToast('کارنامه انتخاب‌شده حذف شد.', 'success');
     }
 
@@ -1501,6 +1503,83 @@
     loadLocalSubmissions();
     updateTimerUI();
     renderAll();
+  </script>
+
+  <!-- ========================================================= -->
+  <!-- FIREBASE FIRESTORE CLOUD STORAGE MODULE                   -->
+  <!-- ========================================================= -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+    import {
+      getFirestore,
+      collection,
+      doc,
+      setDoc,
+      getDocs,
+      deleteDoc,
+      query,
+      orderBy
+    } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBgAJwCMlb9cIMdWD4eXfkAGPBRjqy3HYI",
+      authDomain: "barekat-math-exam.firebaseapp.com",
+      projectId: "barekat-math-exam",
+      storageBucket: "barekat-math-exam.firebasestorage.app",
+      messagingSenderId: "805041035522",
+      appId: "1:805041035522:web:43f7a2924ae95e886a0a1b",
+      measurementId: "G-TKGM4WGNRB"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getFirestore(app);
+    const SUBMISSIONS_COL = "barkat_grade1_submissions";
+
+    window.pushToCloudStorage = async function (record) {
+      const docId = record.id || ("sub_" + Date.now());
+      await setDoc(doc(db, SUBMISSIONS_COL, docId), {
+        ...record,
+        id: docId
+      });
+    };
+
+    window.syncCloudSubmissions = async function () {
+      try {
+        const q = query(collection(db, SUBMISSIONS_COL), orderBy("timestampMs", "desc"));
+        const snap = await getDocs(q);
+        const cloudList = [];
+        snap.forEach((d) => cloudList.push({ id: d.id, ...d.data() }));
+
+        const localList = typeof loadLocalSubmissions === "function" ? loadLocalSubmissions() : [];
+        const mergedMap = new Map();
+
+        cloudList.forEach((item) => mergedMap.set(item.id, item));
+        localList.forEach((item) => {
+          if (!mergedMap.has(item.id)) mergedMap.set(item.id, item);
+        });
+
+        const merged = Array.from(mergedMap.values()).sort(
+          (a, b) => (b.timestampMs || 0) - (a.timestampMs || 0)
+        );
+
+        if (typeof persistLocalSubmissions === "function") {
+          persistLocalSubmissions(merged);
+        }
+        if (typeof renderTeacherTable === "function") {
+          renderTeacherTable(merged);
+        }
+      } catch (err) {
+        console.warn("خطا در دریافت کارنامه‌ها از فایربیس:", err);
+      }
+    };
+
+    window.deleteCloudSubmission = async function (subId) {
+      try {
+        await deleteDoc(doc(db, SUBMISSIONS_COL, subId));
+      } catch (err) {
+        console.warn("خطا در حذف سند ابری:", err);
+      }
+    };
   </script>
 </body>
 </html>
